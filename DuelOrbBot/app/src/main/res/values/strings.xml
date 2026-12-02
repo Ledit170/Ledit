@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">듀얼 오브 자동화</string>
+    <string name="accessibility_desc">화면의 정해진 위치를 대신 터치(탭)하기 위해 사용합니다. 화면 내용은 읽지 않습니다.</string>
+</resources>
