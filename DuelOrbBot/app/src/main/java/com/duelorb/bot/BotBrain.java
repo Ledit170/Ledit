@@ -88,10 +88,26 @@ public final class BotBrain {
     }
 
     public Decision decide(StateDetector.Detection d, long nowMs) {
+        StateDetector.State previousState = lastState;
         if (d.state == lastState) sameCount++;
         else {
             lastState = d.state;
             sameCount = 1;
+        }
+
+        // Arm the post-duel continuation as soon as either result screen is seen,
+        // not only after its tap has been issued. This covers fast transitions where
+        // the next UNKNOWN frame arrives before the action cooldown has elapsed.
+        if (d.state == StateDetector.State.VICTORY && previousState != d.state) {
+            allowPostAdvance = true;
+            postAdvanceAction = VICTORY_OK;
+            postAdvanceTaps = 0;
+            rewardCenterTaps = 0;
+        } else if (d.state == StateDetector.State.RESULT && previousState != d.state) {
+            allowPostAdvance = true;
+            postAdvanceAction = RESULT_NEXT;
+            postAdvanceTaps = 0;
+            rewardCenterTaps = 0;
         }
 
         /*
@@ -132,7 +148,11 @@ public final class BotBrain {
         }
 
         // A recognized regular game screen means the post-result sequence has ended.
-        if (d.state != StateDetector.State.UNKNOWN) {
+        // Keep the context while on victory/result or transitional dialogue screens.
+        if (d.state != StateDetector.State.UNKNOWN
+                && d.state != StateDetector.State.VICTORY
+                && d.state != StateDetector.State.RESULT
+                && d.state != StateDetector.State.DIALOG) {
             allowPostAdvance = false;
             postAdvanceAction = null;
             postAdvanceTaps = 0;
