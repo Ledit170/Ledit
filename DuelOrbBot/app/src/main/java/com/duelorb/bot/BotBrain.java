@@ -43,7 +43,7 @@ public final class BotBrain {
 
     // After victory/result, an UNKNOWN screen is treated as the level-up reward
     // screen. Tap its center immediately, with a fresh screenshot between attempts.
-    private static final int MAX_POST_ADVANCE_TAPS = 5;
+    private static final int MAX_POST_ADVANCE_TAPS = 1;
 
     /** decide()가 돌려주는 결과 */
     public static final class Decision {
@@ -98,12 +98,9 @@ public final class BotBrain {
         // Arm the post-duel continuation as soon as either result screen is seen,
         // not only after its tap has been issued. This covers fast transitions where
         // the next UNKNOWN frame arrives before the action cooldown has elapsed.
-        if (d.state == StateDetector.State.VICTORY && previousState != d.state) {
-            allowPostAdvance = true;
-            postAdvanceAction = VICTORY_OK;
-            postAdvanceTaps = 0;
-            rewardCenterTaps = 0;
-        } else if (d.state == StateDetector.State.RESULT && previousState != d.state) {
+        // Arm once per post-result sequence. Do not re-arm on noisy RESULT/UNKNOWN
+        // oscillation: that was the cause of repeated center taps on the previous build.
+        if (d.state == StateDetector.State.RESULT && !allowPostAdvance) {
             allowPostAdvance = true;
             postAdvanceAction = RESULT_NEXT;
             postAdvanceTaps = 0;
@@ -111,10 +108,9 @@ public final class BotBrain {
         }
 
         /*
-         * Immediately after the victory/result flow, UNKNOWN is the untemplated
-         * level-up reward screen. The user reports that the middle of that screen
-         * is the reliable advance touch area. Do not wait for animation stability:
-         * tap the center on the first UNKNOWN frame, then re-capture before retrying.
+         * Only the first UNKNOWN frame after a recognized RESULT gets one center tap.
+         * Never repeat it while UNKNOWN persists; this prevents the center-tap loop
+         * seen on the previous build.
          */
         if (allowPostAdvance && d.state == StateDetector.State.UNKNOWN) {
             if (rewardCenterTaps < MAX_POST_ADVANCE_TAPS && nowMs >= nextAllowedMs) {
@@ -126,7 +122,7 @@ public final class BotBrain {
             }
             return new Decision(null, null,
                     rewardCenterTaps >= MAX_POST_ADVANCE_TAPS
-                            ? "레벨업 보상 중앙 탭 5회 완료 · 화면 확인 중"
+                            ? "중앙 탭 완료 · 다음 화면 인식 대기"
                             : "레벨업 보상 화면 대기");
         }
 
