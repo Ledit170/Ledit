@@ -39,6 +39,10 @@ public final class BotBrain {
     /** 같은 화면이 연속으로 이만큼 관측돼야 탭한다(화면 전환 중 오탭 방지). */
     static final int STABLE_FRAMES = 2;
 
+    // After a result screen, allow one guarded tap on an unrecognized reward screen.
+    // Three consecutive UNKNOWN frames help avoid tapping during a brief transition.
+    private static final int UNKNOWN_AFTER_RESULT_STABLE_FRAMES = 3;
+
     /** decide()가 돌려주는 결과 */
     public static final class Decision {
         public final Action tap;       // null이면 이번엔 탭하지 않음
@@ -58,6 +62,9 @@ public final class BotBrain {
     private String lastActionName = null;
     private int repeat = 0;
 
+    private boolean allowUnknownResultAdvance = false;
+    private int unknownResultAdvanceTaps = 0;
+
     private int duelsDone = 0;
     private int orbsUsed = 0;
 
@@ -70,6 +77,8 @@ public final class BotBrain {
         nextAllowedMs = 0;
         lastActionName = null;
         repeat = 0;
+        allowUnknownResultAdvance = false;
+        unknownResultAdvanceTaps = 0;
     }
 
     public Decision decide(StateDetector.Detection d, long nowMs) {
@@ -80,8 +89,32 @@ public final class BotBrain {
         }
 
         if (d.state == StateDetector.State.UNKNOWN) {
-            return new Decision(null, null, "대기 중(듀얼 진행/화면 전환)");
+            /*
+             * Level-up reward screens are not in the current template set.
+             * The user confirmed that tapping anywhere advances that screen, so reuse
+             * the existing bottom RESULT_NEXT coordinate, but only once and only after
+             * the unknown screen has remained stable for three captures after RESULT.
+             */
+            if (allowUnknownResultAdvance
+                    && unknownResultAdvanceTaps == 0
+                    && sameCount >= UNKNOWN_AFTER_RESULT_STABLE_FRAMES
+                    && nowMs >= nextAllowedMs) {
+                unknownResultAdvanceTaps++;
+                nextAllowedMs = nowMs + RESULT_NEXT.cooldownMs;
+                return new Decision(RESULT_NEXT, null, "레벨업 보상 화면 넘기기");
+            }
+            return new Decision(null, null,
+                    allowUnknownResultAdvance
+                            ? "결과 후 보상/전환 화면 확인 중"
+                            : "대기 중(듀얼 진행/화면 전환)");
         }
+
+        // A known screen means the unrecognized post-result overlay has passed.
+        if (d.state != StateDetector.State.RESULT) {
+            allowUnknownResultAdvance = false;
+            unknownResultAdvanceTaps = 0;
+        }
+
         if (sameCount < STABLE_FRAMES) return new Decision(null, null, "화면 확인 중: " + d.state);
         if (nowMs < nextAllowedMs) return new Decision(null, null, "대기: " + d.state);
 
@@ -102,6 +135,10 @@ public final class BotBrain {
         }
 
         nextAllowedMs = nowMs + a.cooldownMs;
+        if (a == RESULT_NEXT) {
+            allowUnknownResultAdvance = true;
+            unknownResultAdvanceTaps = 0;
+        }
         if (a == VICTORY_OK) duelsDone++;
         if (a == CONFIRM_YES) orbsUsed++;
         return new Decision(a, null, a.name);
