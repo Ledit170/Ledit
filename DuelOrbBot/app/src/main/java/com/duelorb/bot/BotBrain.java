@@ -35,15 +35,15 @@ public final class BotBrain {
     static final Action VICTORY_OK = new Action("승리/경험치 화면 넘기기", 323, 1337, 300, 5);
     static final Action RESULT_NEXT = new Action("듀얼 결과 다음", 323, 1345, 300, 5);
     static final Action EVENT_OK = new Action("이벤트 아이템 확인", 323, 865, 1500, 6);
-    static final Action DIALOG_TAP = new Action("대화창 넘기기", 324, 1230, 300, 40);
+    static final Action DIALOG_TAP = new Action("대화창 넘기기", 324, 1230, 300, 5);
 
     /** 같은 화면이 연속으로 이만큼 관측돼야 탭한다(화면 전환 중 오탭 방지). */
     static final int STABLE_FRAMES = 2;
 
-    // If an XP/reward screen follows victory/result but has no template, reuse that
-    // screen's existing tap zone for up to five guarded attempts.
-    private static final int UNKNOWN_AFTER_ADVANCE_STABLE_FRAMES = 2;
-    private static final int MAX_UNKNOWN_ADVANCE_TAPS = 5;
+    // After victory/result, carry the same tap zone through unrecognized reward and
+    // dialogue-like screens. Start immediately; each retry follows a fresh screenshot.
+    private static final int UNKNOWN_AFTER_ADVANCE_STABLE_FRAMES = 1;
+    private static final int MAX_POST_ADVANCE_TAPS = 5;
 
     /** decide()가 돌려주는 결과 */
     public static final class Decision {
@@ -64,9 +64,9 @@ public final class BotBrain {
     private String lastActionName = null;
     private int repeat = 0;
 
-    private boolean allowUnknownAdvance = false;
-    private Action unknownAdvanceAction = null;
-    private int unknownAdvanceTaps = 0;
+    private boolean allowPostAdvance = false;
+    private Action postAdvanceAction = null;
+    private int postAdvanceTaps = 0;
 
     private int duelsDone = 0;
     private int orbsUsed = 0;
@@ -80,9 +80,9 @@ public final class BotBrain {
         nextAllowedMs = 0;
         lastActionName = null;
         repeat = 0;
-        allowUnknownAdvance = false;
-        unknownAdvanceAction = null;
-        unknownAdvanceTaps = 0;
+        allowPostAdvance = false;
+        postAdvanceAction = null;
+        postAdvanceTaps = 0;
     }
 
     public Decision decide(StateDetector.Detection d, long nowMs) {
@@ -92,33 +92,39 @@ public final class BotBrain {
             sameCount = 1;
         }
 
-        if (d.state == StateDetector.State.UNKNOWN) {
-            /*
-             * XP/level-up reward processing can be an UNKNOWN template. Reuse the
-             * previous victory/result touch zone, one tap per fresh capture. Stop the
-             * burst as soon as a known screen appears or after five attempts.
-             */
-            if (allowUnknownAdvance
-                    && unknownAdvanceAction != null
-                    && unknownAdvanceTaps < MAX_UNKNOWN_ADVANCE_TAPS
+        /*
+         * Some level-up reward screens are detected as DIALOG because their lower
+         * area is bright; others remain UNKNOWN. Immediately reuse the previous
+         * victory/result tap zone for either state, rather than switching to the
+         * ordinary dialogue coordinate. Re-check after every tap and stop at five.
+         */
+        boolean postAdvanceScreen = d.state == StateDetector.State.UNKNOWN
+                || d.state == StateDetector.State.DIALOG;
+        if (allowPostAdvance && postAdvanceScreen) {
+            if (postAdvanceAction != null
+                    && postAdvanceTaps < MAX_POST_ADVANCE_TAPS
                     && sameCount >= UNKNOWN_AFTER_ADVANCE_STABLE_FRAMES
                     && nowMs >= nextAllowedMs) {
-                unknownAdvanceTaps++;
-                nextAllowedMs = nowMs + unknownAdvanceAction.cooldownMs;
-                return new Decision(unknownAdvanceAction, null,
-                        "경험치/보상 화면 넘기기 (" + unknownAdvanceTaps
-                                + "/" + MAX_UNKNOWN_ADVANCE_TAPS + ")");
+                postAdvanceTaps++;
+                nextAllowedMs = nowMs + postAdvanceAction.cooldownMs;
+                return new Decision(postAdvanceAction, null,
+                        "보상/경험치/대화 화면 넘기기 (" + postAdvanceTaps
+                                + "/" + MAX_POST_ADVANCE_TAPS + ")");
             }
             return new Decision(null, null,
-                    allowUnknownAdvance
-                            ? "보상/경험치 화면 확인 중"
-                            : "대기 중(듀얼 진행/화면 전환)");
+                    "결과 후 보상/경험치 화면 확인 중");
         }
 
-        // A known screen ends the UNKNOWN fallback sequence.
-        allowUnknownAdvance = false;
-        unknownAdvanceAction = null;
-        unknownAdvanceTaps = 0;
+        // A regular known game screen means the post-result sequence has ended.
+        if (d.state != StateDetector.State.UNKNOWN) {
+            allowPostAdvance = false;
+            postAdvanceAction = null;
+            postAdvanceTaps = 0;
+        }
+
+        if (d.state == StateDetector.State.UNKNOWN) {
+            return new Decision(null, null, "대기 중(듀얼 진행/화면 전환)");
+        }
 
         int requiredFrames = isFastAdvanceState(d.state) ? 1 : STABLE_FRAMES;
         if (sameCount < requiredFrames) {
@@ -144,9 +150,9 @@ public final class BotBrain {
 
         nextAllowedMs = nowMs + a.cooldownMs;
         if (a == VICTORY_OK || a == RESULT_NEXT) {
-            allowUnknownAdvance = true;
-            unknownAdvanceAction = a;
-            unknownAdvanceTaps = 0;
+            allowPostAdvance = true;
+            postAdvanceAction = a;
+            postAdvanceTaps = 0;
         }
         if (a == VICTORY_OK && repeat == 1) duelsDone++;
         if (a == CONFIRM_YES) orbsUsed++;
