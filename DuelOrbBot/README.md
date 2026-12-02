@@ -67,3 +67,8 @@ Android 13+에서는 알림 권한을 허용하는 것이 권장됩니다. 삼�
 ## 개발
 
 GitHub Actions workflow는 `DuelOrbBot` 폴더에서 `gradle assembleDebug --no-daemon`을 실행하고 APK artifact를 업로드합니다.
+
+
+### Y700 / tablet display support
+
+Version 1.4 normalizes captured screenshots to the detector reference canvas and maps tap coordinates independently to the actual display width and height. The level-up reward fallback is armed only after a recognized duel-result screen and performs one center tap per result sequence; it does not repeatedly tap while the screen remains UNKNOWN.
