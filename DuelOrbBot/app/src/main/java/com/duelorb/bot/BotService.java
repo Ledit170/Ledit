@@ -295,8 +295,11 @@ public class BotService extends Service {
             }
         }
 
-        updateUi(decision.note,
-                "화면: " + detection.state + " (불 " + detection.litSlots + ")");
+        String diagnostic = "화면: " + detection.state + " (불 " + detection.litSlots + ")";
+        if (detection.state == StateDetector.State.UNKNOWN && detection.score > 0) {
+            diagnostic += " · EVENT 점수 " + Math.round(detection.score) + "/55";
+        }
+        updateUi(decision.note, diagnostic);
     }
 
     private void updateUi(String status, String screen) {
