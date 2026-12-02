@@ -49,7 +49,6 @@ public class BotService extends Service {
     private static final int CAP_WIDTH = 648;
     private static final long ACTIVE_POLL_MS = 350L;
     private static final long IDLE_POLL_MS = 1200L;
-    private static final double MAX_ASPECT_DEVIATION = 0.12;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final AtomicBoolean capturePending = new AtomicBoolean(false);
@@ -208,23 +207,13 @@ public class BotService extends Service {
         realW = source.getWidth();
         realH = source.getHeight();
 
-        double aspect = (double) realW / (double) realH;
-        double referenceAspect = StateDetector.REF_W / StateDetector.REF_H;
-        double deviation = Math.abs(aspect / referenceAspect - 1.0);
-        if (deviation > MAX_ASPECT_DEVIATION) {
-            aspectAccepted = false;
-            running = false;
-            warning = "지원 화면비 범위를 벗어났습니다. 이 기기용 화면 템플릿 보정이 필요합니다.";
-            mainHandler.post(() -> {
-                if (toggleButton != null) toggleButton.setText("▶");
-            });
-            updateUi("⚠ 화면비 보정 필요", "기준 대비 화면비 차이 " + Math.round(deviation * 100) + "%");
-            return false;
-        }
+        // Normalize every captured display to the detector's portrait reference canvas.
+        // This keeps detector rectangles and tap coordinates proportional on the Y700
+        // (16:10 panel) as well as on taller phones. Touches are mapped back independently
+        // on X and Y, so the center tap always means the physical display center.
         aspectAccepted = true;
-
         capW = CAP_WIDTH;
-        capH = Math.max(1, Math.round((float) CAP_WIDTH * realH / realW));
+        capH = (int) StateDetector.REF_H;
         Bitmap scaled = Bitmap.createScaledBitmap(source, capW, capH, true);
         try {
             if (frame == null || frame.length != capW * capH) {
@@ -298,7 +287,7 @@ public class BotService extends Service {
             }
         }
 
-        String diagnostic = "화면: " + detection.state + " (불 " + detection.litSlots + ")";
+        String diagnostic = "화면: " + detection.state + " (" + realW + "×" + realH + ")";
         if (detection.state == StateDetector.State.UNKNOWN && detection.score > 0) {
             diagnostic += " · EVENT 점수 " + Math.round(detection.score) + "/55";
         }
