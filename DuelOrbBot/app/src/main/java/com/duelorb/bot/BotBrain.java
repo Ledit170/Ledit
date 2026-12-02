@@ -31,17 +31,19 @@ public final class BotBrain {
     static final Action USED_OK = new Action("③ 확인", 323, 790, 1500, 6);
     static final Action PICK_NORMAL = new Action("④ 일반 듀얼리스트 선택", 597, 745, 2500, 6);
     static final Action AUTO_DUEL = new Action("④ 자동 듀얼", 487, 1255, 3000, 6);
-    static final Action VICTORY_OK = new Action("승리 확인", 323, 1337, 1500, 6);
-    static final Action RESULT_NEXT = new Action("듀얼 결과 다음", 323, 1345, 1500, 8);
+    // Fast-forward screens: keep their existing touch zones, but retry quickly.
+    static final Action VICTORY_OK = new Action("승리/경험치 화면 넘기기", 323, 1337, 300, 5);
+    static final Action RESULT_NEXT = new Action("듀얼 결과 다음", 323, 1345, 300, 5);
     static final Action EVENT_OK = new Action("이벤트 아이템 확인", 323, 865, 1500, 6);
-    static final Action DIALOG_TAP = new Action("대화창 넘기기", 324, 1230, 1000, 40);
+    static final Action DIALOG_TAP = new Action("대화창 넘기기", 324, 1230, 300, 40);
 
     /** 같은 화면이 연속으로 이만큼 관측돼야 탭한다(화면 전환 중 오탭 방지). */
     static final int STABLE_FRAMES = 2;
 
-    // After a result screen, allow one guarded tap on an unrecognized reward screen.
-    // Three consecutive UNKNOWN frames help avoid tapping during a brief transition.
-    private static final int UNKNOWN_AFTER_RESULT_STABLE_FRAMES = 3;
+    // If an XP/reward screen follows victory/result but has no template, reuse that
+    // screen's existing tap zone for up to five guarded attempts.
+    private static final int UNKNOWN_AFTER_ADVANCE_STABLE_FRAMES = 2;
+    private static final int MAX_UNKNOWN_ADVANCE_TAPS = 5;
 
     /** decide()가 돌려주는 결과 */
     public static final class Decision {
@@ -62,8 +64,9 @@ public final class BotBrain {
     private String lastActionName = null;
     private int repeat = 0;
 
-    private boolean allowUnknownResultAdvance = false;
-    private int unknownResultAdvanceTaps = 0;
+    private boolean allowUnknownAdvance = false;
+    private Action unknownAdvanceAction = null;
+    private int unknownAdvanceTaps = 0;
 
     private int duelsDone = 0;
     private int orbsUsed = 0;
@@ -77,8 +80,9 @@ public final class BotBrain {
         nextAllowedMs = 0;
         lastActionName = null;
         repeat = 0;
-        allowUnknownResultAdvance = false;
-        unknownResultAdvanceTaps = 0;
+        allowUnknownAdvance = false;
+        unknownAdvanceAction = null;
+        unknownAdvanceTaps = 0;
     }
 
     public Decision decide(StateDetector.Detection d, long nowMs) {
@@ -90,32 +94,36 @@ public final class BotBrain {
 
         if (d.state == StateDetector.State.UNKNOWN) {
             /*
-             * Level-up reward screens are not in the current template set.
-             * The user confirmed that tapping anywhere advances that screen, so reuse
-             * the existing bottom RESULT_NEXT coordinate, but only once and only after
-             * the unknown screen has remained stable for three captures after RESULT.
+             * XP/level-up reward processing can be an UNKNOWN template. Reuse the
+             * previous victory/result touch zone, one tap per fresh capture. Stop the
+             * burst as soon as a known screen appears or after five attempts.
              */
-            if (allowUnknownResultAdvance
-                    && unknownResultAdvanceTaps == 0
-                    && sameCount >= UNKNOWN_AFTER_RESULT_STABLE_FRAMES
+            if (allowUnknownAdvance
+                    && unknownAdvanceAction != null
+                    && unknownAdvanceTaps < MAX_UNKNOWN_ADVANCE_TAPS
+                    && sameCount >= UNKNOWN_AFTER_ADVANCE_STABLE_FRAMES
                     && nowMs >= nextAllowedMs) {
-                unknownResultAdvanceTaps++;
-                nextAllowedMs = nowMs + RESULT_NEXT.cooldownMs;
-                return new Decision(RESULT_NEXT, null, "레벨업 보상 화면 넘기기");
+                unknownAdvanceTaps++;
+                nextAllowedMs = nowMs + unknownAdvanceAction.cooldownMs;
+                return new Decision(unknownAdvanceAction, null,
+                        "경험치/보상 화면 넘기기 (" + unknownAdvanceTaps
+                                + "/" + MAX_UNKNOWN_ADVANCE_TAPS + ")");
             }
             return new Decision(null, null,
-                    allowUnknownResultAdvance
-                            ? "결과 후 보상/전환 화면 확인 중"
+                    allowUnknownAdvance
+                            ? "보상/경험치 화면 확인 중"
                             : "대기 중(듀얼 진행/화면 전환)");
         }
 
-        // A known screen means the unrecognized post-result overlay has passed.
-        if (d.state != StateDetector.State.RESULT) {
-            allowUnknownResultAdvance = false;
-            unknownResultAdvanceTaps = 0;
-        }
+        // A known screen ends the UNKNOWN fallback sequence.
+        allowUnknownAdvance = false;
+        unknownAdvanceAction = null;
+        unknownAdvanceTaps = 0;
 
-        if (sameCount < STABLE_FRAMES) return new Decision(null, null, "화면 확인 중: " + d.state);
+        int requiredFrames = isFastAdvanceState(d.state) ? 1 : STABLE_FRAMES;
+        if (sameCount < requiredFrames) {
+            return new Decision(null, null, "화면 확인 중: " + d.state);
+        }
         if (nowMs < nextAllowedMs) return new Decision(null, null, "대기: " + d.state);
 
         Action a = actionFor(d);
@@ -135,13 +143,20 @@ public final class BotBrain {
         }
 
         nextAllowedMs = nowMs + a.cooldownMs;
-        if (a == RESULT_NEXT) {
-            allowUnknownResultAdvance = true;
-            unknownResultAdvanceTaps = 0;
+        if (a == VICTORY_OK || a == RESULT_NEXT) {
+            allowUnknownAdvance = true;
+            unknownAdvanceAction = a;
+            unknownAdvanceTaps = 0;
         }
-        if (a == VICTORY_OK) duelsDone++;
+        if (a == VICTORY_OK && repeat == 1) duelsDone++;
         if (a == CONFIRM_YES) orbsUsed++;
         return new Decision(a, null, a.name);
+    }
+
+    private static boolean isFastAdvanceState(StateDetector.State state) {
+        return state == StateDetector.State.DIALOG
+                || state == StateDetector.State.VICTORY
+                || state == StateDetector.State.RESULT;
     }
 
     private Action actionFor(StateDetector.Detection d) {
