@@ -34,15 +34,15 @@ public final class BotBrain {
     // Fast-forward screens: keep their existing touch zones, but retry quickly.
     static final Action VICTORY_OK = new Action("승리/경험치 화면 넘기기", 323, 1337, 300, 5);
     static final Action RESULT_NEXT = new Action("듀얼 결과 다음", 323, 1345, 300, 5);
+    static final Action REWARD_CENTER_TAP = new Action("레벨업 보상 화면 중앙 탭", 324, 702, 350, 5);
     static final Action EVENT_OK = new Action("이벤트 아이템 확인", 323, 865, 1500, 6);
     static final Action DIALOG_TAP = new Action("대화창 넘기기", 324, 1230, 300, 5);
 
     /** 같은 화면이 연속으로 이만큼 관측돼야 탭한다(화면 전환 중 오탭 방지). */
     static final int STABLE_FRAMES = 2;
 
-    // After victory/result, carry the same tap zone through unrecognized reward and
-    // dialogue-like screens. Start immediately; each retry follows a fresh screenshot.
-    private static final int UNKNOWN_AFTER_ADVANCE_STABLE_FRAMES = 1;
+    // After victory/result, an UNKNOWN screen is treated as the level-up reward
+    // screen. Tap its center immediately, with a fresh screenshot between attempts.
     private static final int MAX_POST_ADVANCE_TAPS = 5;
 
     /** decide()가 돌려주는 결과 */
@@ -67,6 +67,7 @@ public final class BotBrain {
     private boolean allowPostAdvance = false;
     private Action postAdvanceAction = null;
     private int postAdvanceTaps = 0;
+    private int rewardCenterTaps = 0;
 
     private int duelsDone = 0;
     private int orbsUsed = 0;
@@ -83,6 +84,7 @@ public final class BotBrain {
         allowPostAdvance = false;
         postAdvanceAction = null;
         postAdvanceTaps = 0;
+        rewardCenterTaps = 0;
     }
 
     public Decision decide(StateDetector.Detection d, long nowMs) {
@@ -93,33 +95,48 @@ public final class BotBrain {
         }
 
         /*
-         * Some level-up reward screens are detected as DIALOG because their lower
-         * area is bright; others remain UNKNOWN. Immediately reuse the previous
-         * victory/result tap zone for either state, rather than switching to the
-         * ordinary dialogue coordinate. Re-check after every tap and stop at five.
+         * Immediately after the victory/result flow, UNKNOWN is the untemplated
+         * level-up reward screen. The user reports that the middle of that screen
+         * is the reliable advance touch area. Do not wait for animation stability:
+         * tap the center on the first UNKNOWN frame, then re-capture before retrying.
          */
-        boolean postAdvanceScreen = d.state == StateDetector.State.UNKNOWN
-                || d.state == StateDetector.State.DIALOG;
-        if (allowPostAdvance && postAdvanceScreen) {
+        if (allowPostAdvance && d.state == StateDetector.State.UNKNOWN) {
+            if (rewardCenterTaps < MAX_POST_ADVANCE_TAPS && nowMs >= nextAllowedMs) {
+                rewardCenterTaps++;
+                nextAllowedMs = nowMs + REWARD_CENTER_TAP.cooldownMs;
+                return new Decision(REWARD_CENTER_TAP, null,
+                        "레벨업 보상 화면 중앙 탭 (" + rewardCenterTaps
+                                + "/" + MAX_POST_ADVANCE_TAPS + ")");
+            }
+            return new Decision(null, null,
+                    rewardCenterTaps >= MAX_POST_ADVANCE_TAPS
+                            ? "레벨업 보상 중앙 탭 5회 완료 · 화면 확인 중"
+                            : "레벨업 보상 화면 대기");
+        }
+
+        /*
+         * A dialogue-like screen immediately after victory/result keeps using the
+         * prior advance location. Other known game screens end the fallback.
+         */
+        if (allowPostAdvance && d.state == StateDetector.State.DIALOG) {
             if (postAdvanceAction != null
                     && postAdvanceTaps < MAX_POST_ADVANCE_TAPS
-                    && sameCount >= UNKNOWN_AFTER_ADVANCE_STABLE_FRAMES
                     && nowMs >= nextAllowedMs) {
                 postAdvanceTaps++;
                 nextAllowedMs = nowMs + postAdvanceAction.cooldownMs;
                 return new Decision(postAdvanceAction, null,
-                        "보상/경험치/대화 화면 넘기기 (" + postAdvanceTaps
+                        "결과 후 대화/경험치 화면 넘기기 (" + postAdvanceTaps
                                 + "/" + MAX_POST_ADVANCE_TAPS + ")");
             }
-            return new Decision(null, null,
-                    "결과 후 보상/경험치 화면 확인 중");
+            return new Decision(null, null, "결과 후 대화 화면 확인 중");
         }
 
-        // A regular known game screen means the post-result sequence has ended.
+        // A recognized regular game screen means the post-result sequence has ended.
         if (d.state != StateDetector.State.UNKNOWN) {
             allowPostAdvance = false;
             postAdvanceAction = null;
             postAdvanceTaps = 0;
+            rewardCenterTaps = 0;
         }
 
         if (d.state == StateDetector.State.UNKNOWN) {
@@ -153,6 +170,7 @@ public final class BotBrain {
             allowPostAdvance = true;
             postAdvanceAction = a;
             postAdvanceTaps = 0;
+            rewardCenterTaps = 0;
         }
         if (a == VICTORY_OK && repeat == 1) duelsDone++;
         if (a == CONFIRM_YES) orbsUsed++;
