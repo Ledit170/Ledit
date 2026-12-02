@@ -47,7 +47,8 @@ public class BotService extends Service {
     private static final String CHANNEL_ID = "duelorb_bot";
     private static final int NOTI_ID = 1;
     private static final int CAP_WIDTH = 648;
-    private static final long POLL_MS = 1200L;
+    private static final long ACTIVE_POLL_MS = 350L;
+    private static final long IDLE_POLL_MS = 1200L;
     private static final double MAX_ASPECT_DEVIATION = 0.12;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -186,7 +187,9 @@ public class BotService extends Service {
             }
 
             if (!destroyed && workHandler != null) {
-                workHandler.postDelayed(this, POLL_MS);
+                // Faster recognition only while automation is active; keep idle load low.
+                long interval = running ? ACTIVE_POLL_MS : IDLE_POLL_MS;
+                workHandler.postDelayed(this, interval);
             }
         }
     };
