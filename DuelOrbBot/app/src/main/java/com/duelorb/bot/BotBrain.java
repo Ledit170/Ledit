@@ -102,18 +102,20 @@ public final class BotBrain {
             levelUpOcrArmed = true;
         }
 
-        if (d.state == StateDetector.State.UNKNOWN) {
-            if (levelUpOcrArmed && levelUpTextDetected && !levelUpCenterTapped
-                    && nowMs >= nextAllowedMs) {
-                levelUpCenterTapped = true;
-                levelUpOcrArmed = false;
-                nextAllowedMs = nowMs + REWARD_CENTER_TAP.cooldownMs;
-                lastActionName = REWARD_CENTER_TAP.name;
-                repeat = 1;
-                return new Decision(REWARD_CENTER_TAP, null,
-                        "\"레벨 업\" 문구 확인 · 화면 중앙 탭");
-            }
+        // Exact OCR match takes priority over every normal button action.
+        // It is the only condition allowed to use the screen-center coordinate.
+        if (levelUpOcrArmed && levelUpTextDetected && !levelUpCenterTapped
+                && nowMs >= nextAllowedMs) {
+            levelUpCenterTapped = true;
+            levelUpOcrArmed = false;
+            nextAllowedMs = nowMs + REWARD_CENTER_TAP.cooldownMs;
+            lastActionName = REWARD_CENTER_TAP.name;
+            repeat = 1;
+            return new Decision(REWARD_CENTER_TAP, null,
+                    "\"레벨 업\" 문구 확인 · 화면 중앙 탭");
+        }
 
+        if (d.state == StateDetector.State.UNKNOWN) {
             return new Decision(null, null,
                     levelUpOcrArmed
                             ? "\"레벨 업\" 문구 OCR 확인 중"
