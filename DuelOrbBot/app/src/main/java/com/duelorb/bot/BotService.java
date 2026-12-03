@@ -322,8 +322,11 @@ public class BotService extends Service {
                                     detection, SystemClock.uptimeMillis(), levelUpFound);
                             if (levelUpFound) {
                                 Log.i(TAG, "OCR matched level-up label: " + rawText);
-                                applyDecision(detection, decision);
-                            } else {
+                            }
+                            // If OCR does not find the level-up phrase, continue with
+                            // the previously recognized dialogue/event button as usual.
+                            applyDecision(detection, decision);
+                            if (!levelUpFound && detection.state == StateDetector.State.UNKNOWN) {
                                 String preview = rawText.replace('\n', ' ').trim();
                                 if (preview.length() > 34) {
                                     preview = preview.substring(0, 34) + "…";
@@ -333,8 +336,12 @@ public class BotService extends Service {
                             }
                         } catch (Exception e) {
                             Log.e(TAG, "OCR 결과 처리 실패", e);
-                            brain.decide(detection, SystemClock.uptimeMillis(), false);
-                            updateUi("레벨 업 문구 확인 실패", "자동 입력 없이 재시도");
+                            BotBrain.Decision fallback = brain.decide(
+                                    detection, SystemClock.uptimeMillis(), false);
+                            applyDecision(detection, fallback);
+                            if (detection.state == StateDetector.State.UNKNOWN) {
+                                updateUi("레벨 업 문구 확인 실패", "자동 입력 없이 재시도");
+                            }
                         } finally {
                             if (!ocrBitmap.isRecycled()) ocrBitmap.recycle();
                             levelUpOcrPending.set(false);
@@ -343,9 +350,13 @@ public class BotService extends Service {
                     .addOnFailureListener(workExecutor, error -> {
                         try {
                             if (!destroyed && running) {
-                                brain.decide(detection, SystemClock.uptimeMillis(), false);
+                                BotBrain.Decision fallback = brain.decide(
+                                        detection, SystemClock.uptimeMillis(), false);
                                 Log.w(TAG, "Korean OCR failed", error);
-                                updateUi("레벨 업 문구 인식 재시도", "인식 실패 · 화면은 누르지 않음");
+                                applyDecision(detection, fallback);
+                                if (detection.state == StateDetector.State.UNKNOWN) {
+                                    updateUi("레벨 업 문구 인식 재시도", "인식 실패 · 화면은 누르지 않음");
+                                }
                             }
                         } finally {
                             if (!ocrBitmap.isRecycled()) ocrBitmap.recycle();
