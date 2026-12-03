@@ -272,12 +272,12 @@ public class BotService extends Service {
             return;
         }
 
-        // Unknown screens are never tapped blindly. OCR is only enabled during
-        // the post-victory/result sequence and the center tap requires "레벨 업".
+        // After a victory/result, inspect each following screen for the exact
+        // level-up label before allowing its recognized button action. UNKNOWN
+        // screens remain tap-free unless Korean OCR explicitly finds "레벨 업".
         if (brain.shouldCheckLevelUpText()
-                && (detection.state == StateDetector.State.UNKNOWN
-                || detection.state == StateDetector.State.DIALOG
-                || detection.state == StateDetector.State.EVENT_ITEM)) {
+                && detection.state != StateDetector.State.VICTORY
+                && detection.state != StateDetector.State.RESULT) {
             requestLevelUpTextCheck(detection);
             return;
         }
