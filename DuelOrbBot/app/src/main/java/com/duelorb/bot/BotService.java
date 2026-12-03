@@ -269,8 +269,10 @@ public class BotService extends Service {
 
         // Unknown screens are never tapped blindly. OCR is only enabled during
         // the post-victory/result sequence and the center tap requires "레벨 업".
-        if (detection.state == StateDetector.State.UNKNOWN
-                && brain.shouldCheckLevelUpText()) {
+        if (brain.shouldCheckLevelUpText()
+                && (detection.state == StateDetector.State.UNKNOWN
+                || detection.state == StateDetector.State.DIALOG
+                || detection.state == StateDetector.State.EVENT_ITEM)) {
             requestLevelUpTextCheck(detection);
             return;
         }
