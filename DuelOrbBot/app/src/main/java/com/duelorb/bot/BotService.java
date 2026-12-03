@@ -354,9 +354,6 @@ public class BotService extends Service {
     }
 
     private String screenLabel(StateDetector.Detection detection) {
-    }
-
-    private String screenLabel(StateDetector.Detection detection) {
         String label = "화면: " + detection.state;
         if (detection.state == StateDetector.State.HOME) {
             return label + " (불 " + detection.litSlots + ")";
