@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">듀얼 오브 자동화</string>
-    <string name="accessibility_desc">화면의 정해진 위치를 대신 터치(탭)하기 위해 사용합니다. 화면 내용은 읽지 않습니다.</string>
+    <string name="accessibility_desc">게임 화면을 캡처해 지정된 화면 상태를 판별하고, 정해진 좌표를 터치하는 데 사용합니다. 앱 화면의 UI 텍스트나 뷰 계층은 읽지 않습니다.</string>
 </resources>
