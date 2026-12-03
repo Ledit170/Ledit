@@ -32,6 +32,12 @@ import android.widget.Toast;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import com.google.mlkit.vision.common.InputImage;
+import com.google.mlkit.vision.text.Text;
+import com.google.mlkit.vision.text.TextRecognition;
+import com.google.mlkit.vision.text.TextRecognizer;
+import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions;
+
 /**
  * Persistent control overlay and automation loop.
  *
@@ -52,6 +58,8 @@ public class BotService extends Service {
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final AtomicBoolean capturePending = new AtomicBoolean(false);
+    private final AtomicBoolean levelUpOcrPending = new AtomicBoolean(false);
+    private TextRecognizer koreanTextRecognizer;
 
     private HandlerThread workThread;
     private Handler workHandler;
@@ -103,6 +111,11 @@ public class BotService extends Service {
         }
 
         startForegroundCompat();
+
+        // Bundle the Korean ML Kit model in the APK so first-run recognition
+        // does not depend on downloading a model from Google Play Services.
+        koreanTextRecognizer = TextRecognition.getClient(
+                new KoreanTextRecognizerOptions.Builder().build());
 
         wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
         DisplayMetrics metrics = new DisplayMetrics();
@@ -254,9 +267,99 @@ public class BotService extends Service {
             return;
         }
 
-        BotBrain.Decision decision =
-                brain.decide(detection, SystemClock.uptimeMillis());
+        // Unknown screens are never tapped blindly. OCR is only enabled during
+        // the post-victory/result sequence and the center tap requires "레벨 업".
+        if (detection.state == StateDetector.State.UNKNOWN
+                && brain.shouldCheckLevelUpText()) {
+            requestLevelUpTextCheck(detection);
+            return;
+        }
 
+        BotBrain.Decision decision =
+                brain.decide(detection, SystemClock.uptimeMillis(), false);
+        applyDecision(detection, decision);
+    }
+
+    private void requestLevelUpTextCheck(StateDetector.Detection detection) {
+        if (koreanTextRecognizer == null || workExecutor == null) {
+            updateUi("OCR 준비 안 됨", "레벨 업 문구 확인 불가 · 자동 입력 안 함");
+            return;
+        }
+        if (!levelUpOcrPending.compareAndSet(false, true)) {
+            updateUi("레벨 업 문구 확인 중", "화면: UNKNOWN · OCR 처리 중");
+            return;
+        }
+
+        final Bitmap ocrBitmap;
+        try {
+            // Copy the current normalized frame so the next capture cannot mutate
+            // pixels while ML Kit is processing this image asynchronously.
+            ocrBitmap = Bitmap.createBitmap(
+                    frame, 0, capW, capW, capH, Bitmap.Config.ARGB_8888);
+        } catch (Exception e) {
+            levelUpOcrPending.set(false);
+            Log.e(TAG, "OCR 이미지 생성 실패", e);
+            updateUi("레벨 업 문구 확인 실패", "다음 화면 캡처에서 재시도");
+            return;
+        }
+
+        try {
+            InputImage inputImage = InputImage.fromBitmap(ocrBitmap, 0);
+            koreanTextRecognizer.process(inputImage)
+                    .addOnSuccessListener(workExecutor, visionText -> {
+                        try {
+                            if (destroyed || !running) return;
+
+                            String rawText = visionText.getText();
+                            String normalized = rawText
+                                    .replaceAll("\\s+", "")
+                                    .replaceAll("[^가-힣]", "");
+                            boolean levelUpFound = normalized.contains("레벨업");
+
+                            BotBrain.Decision decision = brain.decide(
+                                    detection, SystemClock.uptimeMillis(), levelUpFound);
+                            if (levelUpFound) {
+                                Log.i(TAG, "OCR matched level-up label: " + rawText);
+                                applyDecision(detection, decision);
+                            } else {
+                                String preview = rawText.replace('\n', ' ').trim();
+                                if (preview.length() > 34) {
+                                    preview = preview.substring(0, 34) + "…";
+                                }
+                                updateUi("레벨 업 문구 확인 중",
+                                        preview.isEmpty() ? "OCR: 글자 없음" : "OCR: " + preview);
+                            }
+                        } catch (Exception e) {
+                            Log.e(TAG, "OCR 결과 처리 실패", e);
+                            brain.decide(detection, SystemClock.uptimeMillis(), false);
+                            updateUi("레벨 업 문구 확인 실패", "자동 입력 없이 재시도");
+                        } finally {
+                            if (!ocrBitmap.isRecycled()) ocrBitmap.recycle();
+                            levelUpOcrPending.set(false);
+                        }
+                    })
+                    .addOnFailureListener(workExecutor, error -> {
+                        try {
+                            if (!destroyed && running) {
+                                brain.decide(detection, SystemClock.uptimeMillis(), false);
+                                Log.w(TAG, "Korean OCR failed", error);
+                                updateUi("레벨 업 문구 인식 재시도", "인식 실패 · 화면은 누르지 않음");
+                            }
+                        } finally {
+                            if (!ocrBitmap.isRecycled()) ocrBitmap.recycle();
+                            levelUpOcrPending.set(false);
+                        }
+                    });
+        } catch (Exception e) {
+            if (!ocrBitmap.isRecycled()) ocrBitmap.recycle();
+            levelUpOcrPending.set(false);
+            Log.e(TAG, "OCR 요청 실패", e);
+            updateUi("레벨 업 문구 확인 실패", "자동 입력 없이 재시도");
+        }
+    }
+
+    private void applyDecision(StateDetector.Detection detection,
+                               BotBrain.Decision decision) {
         if (decision.stopReason != null) {
             running = false;
             warning = decision.stopReason;
@@ -435,6 +538,10 @@ public class BotService extends Service {
         panel = null;
 
         if (workThread != null) workThread.quitSafely();
+        if (koreanTextRecognizer != null) {
+            koreanTextRecognizer.close();
+            koreanTextRecognizer = null;
+        }
         super.onDestroy();
     }
 }
