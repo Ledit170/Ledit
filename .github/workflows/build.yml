@@ -3,6 +3,8 @@ name: Build APK
 on:
   workflow_dispatch:
   push:
+    branches: [main, master, "feat/**"]
+  pull_request:
     branches: [main, master]
 
 jobs:
