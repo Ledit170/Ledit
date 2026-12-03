@@ -114,8 +114,13 @@ public class BotService extends Service {
 
         // Bundle the Korean ML Kit model in the APK so first-run recognition
         // does not depend on downloading a model from Google Play Services.
-        koreanTextRecognizer = TextRecognition.getClient(
-                new KoreanTextRecognizerOptions.Builder().build());
+        try {
+            koreanTextRecognizer = TextRecognition.getClient(
+                    new KoreanTextRecognizerOptions.Builder().build());
+        } catch (RuntimeException e) {
+            Log.e(TAG, "한국어 OCR 초기화 실패", e);
+            koreanTextRecognizer = null;
+        }
 
         wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
         DisplayMetrics metrics = new DisplayMetrics();
@@ -284,7 +289,14 @@ public class BotService extends Service {
 
     private void requestLevelUpTextCheck(StateDetector.Detection detection) {
         if (koreanTextRecognizer == null || workExecutor == null) {
-            updateUi("OCR 준비 안 됨", "레벨 업 문구 확인 불가 · 자동 입력 안 함");
+            if (detection.state != StateDetector.State.UNKNOWN) {
+                BotBrain.Decision fallback =
+                        brain.decide(detection, SystemClock.uptimeMillis(), false);
+                applyDecision(detection, fallback);
+            } else {
+                brain.decide(detection, SystemClock.uptimeMillis(), false);
+                updateUi("OCR 준비 안 됨", "레벨 업 문구 미확인 · 화면은 누르지 않음");
+            }
             return;
         }
         if (!levelUpOcrPending.compareAndSet(false, true)) {
@@ -301,7 +313,14 @@ public class BotService extends Service {
         } catch (Exception e) {
             levelUpOcrPending.set(false);
             Log.e(TAG, "OCR 이미지 생성 실패", e);
-            updateUi("레벨 업 문구 확인 실패", "다음 화면 캡처에서 재시도");
+            if (detection.state != StateDetector.State.UNKNOWN) {
+                BotBrain.Decision fallback =
+                        brain.decide(detection, SystemClock.uptimeMillis(), false);
+                applyDecision(detection, fallback);
+            } else {
+                brain.decide(detection, SystemClock.uptimeMillis(), false);
+                updateUi("레벨 업 문구 확인 실패", "자동 입력 없이 재시도");
+            }
             return;
         }
 
