@@ -31,6 +31,7 @@ import android.widget.Toast;
 
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * 화면을 인식하고 접근성 서비스로 탭을 보내는 포그라운드 서비스.
@@ -52,6 +53,8 @@ public class BotService extends Service {
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final AtomicBoolean capturePending = new AtomicBoolean(false);
+    private final AtomicInteger levelUpDelayGeneration = new AtomicInteger(0);
+    private volatile StateDetector.State latestDetectedState = StateDetector.State.UNKNOWN;
 
     private HandlerThread workThread;
     private Handler workHandler;
@@ -255,6 +258,16 @@ public class BotService extends Service {
     private void step() {
         if (frame == null || !aspectAccepted) return;
         StateDetector.Detection detection = detector.detect(frame, capW, capH);
+        StateDetector.State previousState = latestDetectedState;
+        latestDetectedState = detection.state;
+
+        // If a different screen replaces the reward screen while its delayed tap
+        // is pending, invalidate that tap so it cannot land on the next screen.
+        if (previousState == StateDetector.State.LEVEL_UP
+                && detection.state != StateDetector.State.LEVEL_UP
+                && detection.state != StateDetector.State.UNKNOWN) {
+            levelUpDelayGeneration.incrementAndGet();
+        }
 
         if (!running) {
             updateUi(warning != null ? "⚠ 일시 정지" : "정지됨", screenLabel(detection));
@@ -275,30 +288,72 @@ public class BotService extends Service {
         }
 
         if (decision.tap != null) {
-            double[][] points = decision.tap.pts;
-            float[] xs = new float[points.length];
-            float[] ys = new float[points.length];
-            for (int i = 0; i < points.length; i++) {
-                xs[i] = (float) (points[i][0] / StateDetector.REF_W * realW);
-                ys[i] = (float) (points[i][1] / StateDetector.REF_H * realH);
-            }
-
-            boolean ok = TapService.tapSequence(xs, ys, decision.tap.gapMs);
-            Log.d(TAG, "탭 " + decision.tap.name + " x" + points.length
-                    + " (" + (int) xs[0] + "," + (int) ys[0] + ") ok=" + ok
-                    + " / " + detection);
-            if (!ok) {
-                running = false;
-                warning = "접근성 서비스가 꺼져 있어 탭할 수 없습니다.";
-                mainHandler.post(() -> {
-                    if (toggleButton != null) toggleButton.setText("▶");
-                    Toast.makeText(BotService.this, warning, Toast.LENGTH_LONG).show();
-                });
+            if (decision.tap.delayBeforeMs > 0) {
+                scheduleDelayedTap(decision.tap, detection);
+            } else if (!dispatchTapAction(decision.tap, detection)) {
                 return;
             }
         }
 
         updateUi(decision.note, screenLabel(detection));
+    }
+
+    /** Waits before a level-up tap while continuing normal screen polling. */
+    private void scheduleDelayedTap(BotBrain.Action action,
+                                    StateDetector.Detection detectedScreen) {
+        Handler handler = workHandler;
+        if (handler == null) return;
+
+        final int generation = levelUpDelayGeneration.incrementAndGet();
+        updateUi("레벨업 화면 · 0.5초 대기", screenLabel(detectedScreen));
+        handler.postDelayed(() -> {
+            if (destroyed || !running
+                    || generation != levelUpDelayGeneration.get()) {
+                return;
+            }
+
+            StateDetector.State current = latestDetectedState;
+            if (current != StateDetector.State.LEVEL_UP
+                    && current != StateDetector.State.UNKNOWN) {
+                Log.i(TAG, "레벨업 화면이 바뀌어 지연 중앙 탭을 취소함: " + current);
+                return;
+            }
+
+            if (dispatchTapAction(action, detectedScreen)) {
+                updateUi("레벨업 중앙 2회 터치", "화면: " + latestDetectedState);
+            }
+        }, action.delayBeforeMs);
+    }
+
+    /** Sends a tap batch immediately; delayBeforeMs is handled by the scheduler above. */
+    private boolean dispatchTapAction(BotBrain.Action action,
+                                      StateDetector.Detection detection) {
+        double[][] points = action.pts;
+        float[] xs = new float[points.length];
+        float[] ys = new float[points.length];
+        for (int i = 0; i < points.length; i++) {
+            xs[i] = (float) (points[i][0] / StateDetector.REF_W * realW);
+            ys[i] = (float) (points[i][1] / StateDetector.REF_H * realH);
+        }
+
+        boolean ok = TapService.tapSequence(xs, ys, action.gapMs);
+        Log.d(TAG, "탭 " + action.name + " x" + points.length
+                + " (" + (int) xs[0] + "," + (int) ys[0] + ") ok=" + ok
+                + " / " + detection);
+        if (!ok) {
+            running = false;
+            warning = "접근성 서비스가 꺼져 있어 탭할 수 없습니다.";
+            levelUpDelayGeneration.incrementAndGet();
+            mainHandler.post(() -> {
+                if (toggleButton != null) toggleButton.setText("▶");
+                Toast.makeText(BotService.this, warning, Toast.LENGTH_LONG).show();
+            });
+            return false;
+        }
+        return true;
+    }
+
+    private String screenLabel(StateDetector.Detection detection) {
     }
 
     private String screenLabel(StateDetector.Detection detection) {
@@ -371,9 +426,11 @@ public class BotService extends Service {
         toggleButton.setOnClickListener(view -> {
             if (running) {
                 running = false;
+                levelUpDelayGeneration.incrementAndGet();
                 toggleButton.setText("▶");
                 statusView.setText("정지됨");
             } else {
+                levelUpDelayGeneration.incrementAndGet();
                 brain.reset();
                 warning = null;
                 captureFailures = 0;
@@ -451,6 +508,7 @@ public class BotService extends Service {
     public void onDestroy() {
         destroyed = true;
         running = false;
+        levelUpDelayGeneration.incrementAndGet();
         if (workHandler != null) workHandler.removeCallbacksAndMessages(null);
         try {
             if (panel != null && wm != null) wm.removeView(panel);
