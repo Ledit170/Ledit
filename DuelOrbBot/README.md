@@ -10,9 +10,10 @@
 - 화면 인식이 연속 3회 실패하면 자동화만 일시 정지합니다. 제어 오버레이 서비스는 유지됩니다.
 - 오버레이는 화면 인식 서비스의 콜백이나 캡처 세션 종료와 별도로 동작합니다.
 - 화면 비율이 기준과 크게 다르면 잘못된 좌표를 누르지 않고 자동화를 정지합니다.
-- v1.2: 승리/결과 화면 직후 레벨업 보상 화면이 `UNKNOWN` 또는 대화창으로 인식되어도 직전 화면의 터치 좌표를 최대 5회 재사용합니다.
-- v1.3: 결과 화면 직후 `UNKNOWN`으로 인식되는 레벨업 보상 화면은 화면 중앙을 즉시 최대 5회 탭합니다. 반짝임 등 애니메이션이 안정되기를 기다리지 않고, 매 탭 후 새 캡처로 진행 여부를 확인합니다.
-- v1.2: 대화·승리/경험치·결과 화면은 빠르게 인식하고, 탭할 때마다 새 화면을 확인합니다.
+- v1.5: 한국어 ML Kit OCR로 `레벨 업` 문구를 확인합니다. 듀얼 승리/결과 이후 화면에서 이 문구가 실제로 검출된 경우에만 화면 정중앙을 한 번 탭합니다.
+- v1.5: `UNKNOWN` 화면이라는 이유만으로 중앙이나 이전 버튼 좌표를 누르는 예외 처리는 제거했습니다. 문구가 없거나 OCR이 실패하면 화면을 임의로 누르지 않습니다.
+- v1.5: 대화·승리/경험치·결과 화면의 빠른 연속 터치 규칙은 유지합니다. 매 터치 후 새 프레임을 확인하고 화면이 바뀌면 다음 인식 결과를 따릅니다.
+- v1.5: 한국어 OCR 모델을 APK에 포함하므로 최초 모델 다운로드 없이 오프라인으로 문구를 판정할 수 있습니다. 이로 인해 APK 크기는 수 MB 증가합니다.
 
 > 화면 녹화와 독립적인 캡처 경로를 사용하도록 바꾼 것이며, 실제 삼성 기기에서 화면 녹화 중 장시간 유지되는지는 실기기 테스트가 필요합니다. 시스템 또는 게임이 화면 캡처를 차단하는 경우에는 화면 인식이 실패할 수 있습니다.
 
@@ -29,7 +30,7 @@
 1. Actions에서 최신 `DuelOrbBot-apk` artifact를 내려받습니다.
 2. ZIP 압축을 풀고 `app-debug.apk`를 설치합니다.
 3. 앱에서 **다른 앱 위에 표시** 권한을 허용합니다.
-4. 접근성 설정에서 **듀얼 오브 자동화**를 켭니다. 화면 캡처와 탭에만 사용하며 UI 텍스트/뷰 계층을 읽지는 않습니다.
+4. 접근성 설정에서 **듀얼 오브 자동화**를 켭니다. 화면 캡처와 탭에 사용합니다. OCR은 캡처 이미지에서 `레벨 업`이라는 문구만 확인하며, 앱의 UI 뷰 계층을 읽지는 않습니다.
 5. 앱의 **시작**을 누릅니다. 별도의 MediaProjection 전체 화면 공유 확인창은 더 이상 표시되지 않습니다.
 6. 듀얼링크스 홈 화면으로 돌아가 오버레이의 ▶를 누릅니다.
 
@@ -50,9 +51,11 @@ Android 13+에서는 알림 권한을 허용하는 것이 권장됩니다. 삼�
 | 결과 화면 | 다음 |
 | 이벤트 아이템 | 확인 |
 | 흰색 대화창 | 대화창 탭 (최대 5회) |
-| 승리/결과 직후 보상·경험치 화면 | 직전 승리/다음 버튼 위치로 최대 5회 탭 |
+| 승리/결과 이후 `레벨 업` 문구가 OCR로 확인된 화면 | 화면 정중앙 한 번 탭 |
+| 그 외 UNKNOWN 화면 | 임의 탭 없이 대기 |
+| 인식된 결과·대화·확인 화면 | 해당 화면의 기존 다음/확인/대화 버튼 처리 |
 
-일반 화면은 기존 템플릿과 안정화 조건을 따릅니다. 승리/결과 화면 직후의 보상·경험치 화면에서는 직전 터치 좌표를 최대 5회 재사용하고, 매번 새 화면을 캡처해 확인합니다.
+일반 화면은 기존 템플릿과 안정화 조건을 따릅니다. 승리/결과 이후에는 `레벨 업` 문구를 한국어 OCR로 확인하며, 정확한 문구가 검출될 때에만 화면 중앙을 한 번 누릅니다. 다른 미인식 화면은 자동으로 누르지 않습니다. 기존 대화·승리·결과 화면의 빠른 연속 터치는 유지됩니다.
 
 ## 화면 녹화와 함께 사용할 때
 
@@ -71,4 +74,4 @@ GitHub Actions workflow는 `DuelOrbBot` 폴더에서 `gradle assembleDebug --no-
 
 ### Y700 / tablet display support
 
-Version 1.4 normalizes captured screenshots to the detector reference canvas and maps tap coordinates independently to the actual display width and height. The level-up reward fallback is armed only after a recognized duel-result screen and performs one center tap per result sequence; it does not repeatedly tap while the screen remains UNKNOWN.
+Version 1.5 includes the Korean ML Kit text-recognition model. After a recognized victory/result sequence, the app checks eligible transition/dialog/reward frames for the normalized Korean phrase `레벨업`. Only a positive OCR match triggers one center tap. UNKNOWN alone never causes a tap; recognized dialogue and confirmation screens continue using their own existing buttons.
