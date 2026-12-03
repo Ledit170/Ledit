@@ -14,17 +14,23 @@ public final class BotBrain {
         public final double x;
         public final double y;
         public final double[][] pts;
+        public final long delayBeforeMs;
         public final long gapMs;
         public final long cooldownMs;
         public final int maxRepeat;
         public final int stable;
 
         Action(String name, double x, double y, long cooldownMs, int maxRepeat) {
-            this(name, new double[][]{{x, y}}, 0, cooldownMs, maxRepeat, STABLE_FRAMES);
+            this(name, new double[][]{{x, y}}, 0, 0, cooldownMs, maxRepeat, STABLE_FRAMES);
         }
 
         Action(String name, double[][] pts, long gapMs, long cooldownMs,
                int maxRepeat, int stable) {
+            this(name, pts, 0, gapMs, cooldownMs, maxRepeat, stable);
+        }
+
+        Action(String name, double[][] pts, long delayBeforeMs, long gapMs,
+               long cooldownMs, int maxRepeat, int stable) {
             if (pts == null || pts.length == 0) {
                 throw new IllegalArgumentException("Action needs at least one tap point");
             }
@@ -32,6 +38,7 @@ public final class BotBrain {
             this.pts = pts;
             this.x = pts[0][0];
             this.y = pts[0][1];
+            this.delayBeforeMs = delayBeforeMs;
             this.gapMs = gapMs;
             this.cooldownMs = cooldownMs;
             this.maxRepeat = maxRepeat;
@@ -59,8 +66,6 @@ public final class BotBrain {
     static final Action AUTO_DUEL = new Action("④ 자동 듀얼", 487, 1255, 3000, 6);
 
     // Five quick taps at the original confirmation/next/dialogue locations.
-    // Each batch finishes before the next 350ms screen poll; the next frame is
-    // checked before another batch is sent.
     static final Action VICTORY_OK = repeatedTap("승리/경험치 화면 빠르게 넘기기",
             323, 1337, 5, 60, 350, 20);
     static final Action RESULT_NEXT = repeatedTap("듀얼 결과 다음 자리 5연타",
@@ -68,9 +73,13 @@ public final class BotBrain {
     static final Action DIALOG_TAP = repeatedTap("대화창 빠르게 넘기기",
             324, 1170, 5, 60, 350, 60);
 
-    /** 레벨업 화면은 다음 버튼이 없으므로 실제 화면 중앙을 정확히 두 번 누른다. */
-    static final Action LEVEL_UP_TAP = new Action("레벨업 화면 · 정중앙 2회",
-            new double[][]{{CX, CY}, {CX, CY}}, 180, 900, 1, 1);
+    /**
+     * Level-up animations need time to finish before the input is accepted.
+     * Wait 500ms after recognition, then tap the exact center twice with a
+     * 250ms interval. The delay is scheduled by BotService, not busy-waited here.
+     */
+    static final Action LEVEL_UP_TAP = new Action("레벨업 화면 · 0.5초 대기 후 정중앙 2회",
+            new double[][]{{CX, CY}, {CX, CY}}, 500, 250, 1200, 1, 1);
 
     static final Action EVENT_OK = new Action("이벤트 아이템 확인", 323, 865, 1200, 6);
 
@@ -130,7 +139,6 @@ public final class BotBrain {
         updatePhase(d);
 
         // 한 번의 레벨업 화면에서 중앙 2회 터치는 딱 한 묶음만 보낸다.
-        // UNKNOWN 전환 직후 잠깐은 화면 애니메이션이 끝날 때까지 기다린다.
         if (d.state != StateDetector.State.LEVEL_UP
                 && d.state != StateDetector.State.UNKNOWN) {
             levelUpCenterTapped = false;
@@ -145,8 +153,7 @@ public final class BotBrain {
             if (levelUpCenterTapped && nowMs - levelUpTapTimeMs < 1200) {
                 return new Decision(null, null, "레벨업 중앙 2회 입력 · 화면 전환 대기");
             }
-            // 승리/결과 이후 결과 화면 애니메이션이 잠시 UNKNOWN이어도
-            // '다음' 버튼이 생길 자리만 미리 누른다. 듀얼 중 UNKNOWN은 누르지 않는다.
+            // 승리/결과 이후 UNKNOWN 프레임에서만 '다음' 버튼 자리를 누른다.
             action = RESULT_NEXT;
         } else if (d.state == StateDetector.State.LEVEL_UP) {
             if (phase != PH_POST) {
@@ -186,10 +193,13 @@ public final class BotBrain {
         if (action == CONFIRM_YES) orbsUsed++;
         if (action == AUTO_DUEL) phase = PH_DUEL;
         if (action == LEVEL_UP_TAP) {
+            // Mark as scheduled immediately, so the 350ms poll cannot queue
+            // another center-tap batch while the 500ms delay is counting down.
             levelUpCenterTapped = true;
             levelUpTapTimeMs = nowMs;
         }
-        return new Decision(action, null, action.name);
+        return new Decision(action, null,
+                action.delayBeforeMs > 0 ? "레벨업 화면 · 0.5초 대기 후 중앙 터치" : action.name);
     }
 
     private void updatePhase(StateDetector.Detection d) {
