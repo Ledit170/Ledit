@@ -3,7 +3,7 @@ name: Build APK
 on:
   workflow_dispatch:
   push:
-    branches: [main, master]
+    branches: [main, master, "feat/**"]
 
 jobs:
   build:
@@ -19,6 +19,17 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
+
+      - name: Check automation logic
+        run: |
+          mkdir -p /tmp/duelorb-check
+          javac -d /tmp/duelorb-check \
+            DuelOrbBot/app/src/main/java/com/duelorb/bot/Template.java \
+            DuelOrbBot/app/src/main/java/com/duelorb/bot/TemplateData.java \
+            DuelOrbBot/app/src/main/java/com/duelorb/bot/StateDetector.java \
+            DuelOrbBot/app/src/main/java/com/duelorb/bot/BotBrain.java \
+            DuelOrbBot/tools/FastAdvanceCheck.java
+          java -cp /tmp/duelorb-check com.duelorb.bot.FastAdvanceCheck
 
       - name: Build debug APK
         working-directory: DuelOrbBot
