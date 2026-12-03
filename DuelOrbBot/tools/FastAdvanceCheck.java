@@ -47,6 +47,10 @@ public final class FastAdvanceCheck {
         // send a third or fourth tap.
         BotBrain.Decision levelUp = flow.decide(detection(StateDetector.State.LEVEL_UP), 2200);
         checkRepeatedPoint(levelUp.tap, 2, 324, 702, "level-up reward center");
+        check(levelUp.tap.delayBeforeMs == 500,
+                "level-up taps wait 500ms after screen recognition");
+        check(levelUp.tap.gapMs == 250,
+                "two center taps are separated by 250ms");
         BotBrain.Decision levelUpAgain = flow.decide(
                 detection(StateDetector.State.LEVEL_UP), 3200);
         check(levelUpAgain.tap == null, "same level-up screen is not tapped a second time");
